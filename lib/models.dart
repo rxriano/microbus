@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'ledger.dart';
 
 String fareKey(String a, String b) => a.compareTo(b) < 0 ? '$a|$b' : '$b|$a';
 
@@ -175,6 +176,7 @@ class PayGroup {
 class TripState extends ChangeNotifier {
   final AppStore store;
   final SharedPreferences prefs;
+  final Ledger ledger;
 
   String lineId = '';
   bool reversed = false;
@@ -187,7 +189,7 @@ class TripState extends ChangeNotifier {
   final Set<int> selected = {};
   int _gid = 1;
 
-  TripState(this.store, this.prefs) {
+  TripState(this.store, this.prefs, this.ledger) {
     lineId = store.line.id;
     _load();
   }
@@ -352,6 +354,16 @@ class TripState extends ChangeNotifier {
   }
 
   void _clear() {
+    // Record the finished trip in the calendar ledger (paid fares only).
+    if (paidFares > 0 && stations.isNotEmpty) {
+      final unpaid = remaining;
+      ledger.addTrip(
+        income: paidFares,
+        passengers: rides.where((r) => r.groupId != null).length,
+        title: '${stations.first} إلى ${stations.last}',
+        extra: unpaid > 0 ? ' · متبقي $unpaid' : '',
+      );
+    }
     dayTotal += paidFares;
     rides.clear();
     groups.clear();

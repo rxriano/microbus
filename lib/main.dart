@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'auth.dart';
 import 'auth_screen.dart';
+import 'calendar_screen.dart';
+import 'ledger.dart';
 import 'models.dart';
 import 'plate.dart';
 import 'settings.dart';
@@ -10,19 +12,21 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final prefs = await SharedPreferences.getInstance();
   final store = AppStore(prefs);
-  final trip = TripState(store, prefs);
+  final ledger = Ledger(prefs);
+  final trip = TripState(store, prefs, ledger);
   final auth = AuthController(prefs, store)..init();
   runApp(MicrobusApp(store, trip, auth));
 }
+
 ThemeData _theme(Brightness b) => ThemeData(
-  useMaterial3: true,
-  // Falls back to the system font until the Cairo font files are added.
-  fontFamily: 'Cairo',
-  colorScheme: ColorScheme.fromSeed(
-      seedColor: const Color(0xFFFFB300), // taxi yellow
-      brightness: b),
-  appBarTheme: const AppBarTheme(centerTitle: true),
-);
+      useMaterial3: true,
+      // Falls back to the system font until the Cairo font files are added.
+      fontFamily: 'Cairo',
+      colorScheme: ColorScheme.fromSeed(
+          seedColor: const Color(0xFFFFB300), // taxi yellow
+          brightness: b),
+      appBarTheme: const AppBarTheme(centerTitle: true),
+    );
 
 class MicrobusApp extends StatelessWidget {
   final AppStore store;
@@ -32,18 +36,19 @@ class MicrobusApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: store,
-    builder: (context, _) => MaterialApp(
-      debugShowCheckedModeBanner: false,
-      themeMode: store.dark ? ThemeMode.dark : ThemeMode.light,
-      theme: _theme(Brightness.light),
-      darkTheme: _theme(Brightness.dark),
-      builder: (c, child) =>
-          Directionality(textDirection: TextDirection.rtl, child: child!),
-      home: RootGate(auth, store, trip),
-    ),
-  );
+        listenable: store,
+        builder: (context, _) => MaterialApp(
+          debugShowCheckedModeBanner: false,
+          themeMode: store.dark ? ThemeMode.dark : ThemeMode.light,
+          theme: _theme(Brightness.light),
+          darkTheme: _theme(Brightness.dark),
+          builder: (c, child) =>
+              Directionality(textDirection: TextDirection.rtl, child: child!),
+          home: RootGate(auth, store, trip),
+        ),
+      );
 }
+
 // Decides what to show first: loading, login, customer placeholder, or the app.
 class RootGate extends StatelessWidget {
   final AuthController auth;
@@ -412,6 +417,14 @@ class _TripScreenState extends State<TripScreen> {
                 ? '${s.stations.first} إلى ${s.stations.last}'
                 : s.line.name),
             actions: [
+              IconButton(
+                tooltip: 'التقويم والمصروفات',
+                icon: const Icon(Icons.calendar_month),
+                onPressed: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                        builder: (_) => CalendarScreen(s.ledger, s))),
+              ),
               IconButton(
                 tooltip: 'الوضع الداكن',
                 icon: Icon(widget.store.dark ? Icons.light_mode : Icons.dark_mode),
