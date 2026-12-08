@@ -2,7 +2,7 @@ name: microbus
 description: "microbus: fare calculator for microbus drivers."
 publish_to: 'none'
 
-version: 1.0.0+1
+version: 1.0.0+2
 
 environment:
   sdk: ^3.7.2
@@ -10,6 +10,7 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  package_info_plus: ^8.0.0
   image: ^4.2.0
 
   cupertino_icons: ^1.0.8

@@ -38,11 +38,11 @@ class Line {
       {'id': id, 'name': name, 'stations': stations, 'fares': fares};
 
   factory Line.fromJson(Map<String, dynamic> j) => Line(
-        id: j['id'] as String,
-        name: j['name'] as String,
-        stations: List<String>.from(j['stations'] as List),
-        fares: Map<String, int>.from(j['fares'] as Map),
-      );
+    id: j['id'] as String,
+    name: j['name'] as String,
+    stations: List<String>.from(j['stations'] as List),
+    fares: Map<String, int>.from(j['fares'] as Map),
+  );
 
   // DEMO values: edit them from the settings screen.
   static Line demo() {
@@ -224,7 +224,6 @@ class TripState extends ChangeNotifier {
   bool reversed = false;
   int current = 0;
   bool running = false;
-  int dayTotal = 0;
   String dayKey = _today();
   final List<Ride> rides = []; // ledger: nothing is removed during a trip
   final Map<int, PayGroup> groups = {};
@@ -269,6 +268,18 @@ class TripState extends ChangeNotifier {
       .fold(0, (t, g) => t + g.change);
   int get occupied => rides.where((r) => r.open).length;
 
+  // Today's trip money: the trips already recorded in the calendar for today
+  // plus the fares paid on the trip that is running now. Read from the ledger,
+  // so deleting or editing a trip in the calendar changes it too.
+  int get todayTotal =>
+      ledger
+          .forDay(_today())
+          .where((e) => e.kind == EntryKind.trip)
+          .fold(0, (t, e) => t + e.amount) +
+          paidFares;
+
+  bool get atLastStation => current >= stations.length - 1;
+
   // ---- seat state ----------------------------------------------------------
   SeatStatus status(int seat) {
     final r = active(seat);
@@ -291,9 +302,9 @@ class TripState extends ChangeNotifier {
 
   // Seats whose passenger has reached the stop (the red seats).
   List<int> get arrivedSeats => [
-        for (final r in rides)
-          if (r.open && arrived(r.seat)) r.seat
-      ]..sort();
+    for (final r in rides)
+      if (r.open && arrived(r.seat)) r.seat
+  ]..sort();
 
   // Arrived passengers who have not paid yet.
   int get arrivedUnpaid =>
@@ -445,7 +456,6 @@ class TripState extends ChangeNotifier {
         extra: unpaid > 0 ? ' · متبقي $unpaid' : '',
       );
     }
-    dayTotal += paidFares;
     rides.clear();
     groups.clear();
     selected.clear();
@@ -476,7 +486,6 @@ class TripState extends ChangeNotifier {
         'current': current,
         'running': running,
         'gid': _gid,
-        'dayTotal': dayTotal,
         'dayKey': dayKey,
         'rides': [
           for (final r in rides)
@@ -513,8 +522,7 @@ class TripState extends ChangeNotifier {
       running = j['running'] as bool;
       _gid = j['gid'] as int;
       final today = _today();
-      dayTotal = (j['dayKey'] as String) == today ? j['dayTotal'] as int : 0;
-      dayKey = today; // day total is kept for the current day only
+      dayKey = today;
       for (final r in j['rides'] as List) {
         final m = r as Map<String, dynamic>;
         rides.add(Ride(m['seat'] as int, m['from'] as String)
@@ -529,8 +537,8 @@ class TripState extends ChangeNotifier {
       for (final g in j['groups'] as List) {
         final m = g as Map<String, dynamic>;
         groups[m['id'] as int] =
-            PayGroup(m['id'] as int, m['given'] as int, m['due'] as int)
-              ..changeDone = m['changeDone'] as bool;
+        PayGroup(m['id'] as int, m['given'] as int, m['due'] as int)
+          ..changeDone = m['changeDone'] as bool;
       }
       current = stations.isEmpty
           ? 0
