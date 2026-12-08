@@ -86,6 +86,67 @@ class AppStore extends ChangeNotifier {
   String owner = 'guest';
   String _k(String base) => '$base:$owner';
 
+  // Cloud sync (see cloud_sync.dart). CloudSync sets these two hooks; they run
+  // after a change the person made, never while loading or applying.
+  void Function()? onSettingsChanged;
+  void Function()? onPhotoChanged;
+  bool _quiet = false;
+
+  // When this account's settings / photo last changed on this phone (millis).
+  // The newer side (phone or cloud) wins when they are compared.
+  int get settingsTs => prefs.getInt(_k('settings_ts')) ?? 0;
+  int get photoTs => prefs.getInt(_k('photo_ts')) ?? 0;
+
+  int stampSettings() {
+    final t = DateTime.now().millisecondsSinceEpoch;
+    prefs.setInt(_k('settings_ts'), t);
+    return t;
+  }
+
+  int stampPhoto() {
+    final t = DateTime.now().millisecondsSinceEpoch;
+    prefs.setInt(_k('photo_ts'), t);
+    return t;
+  }
+
+  Map<String, dynamic> _settingsMap() => {
+        'lines': [for (final l in lines) l.toJson()],
+        'selected': selected,
+        'dark': dark,
+        'driverName': driverName,
+        'plateLetters': plateLetters,
+        'plateDigits': plateDigits,
+        'phone': phone,
+        'phone2': phone2,
+        'materialYou': materialYou,
+      };
+
+  String settingsJson() => jsonEncode(_settingsMap());
+
+  void _notifyQuietly() {
+    _quiet = true;
+    try {
+      notifyListeners();
+    } finally {
+      _quiet = false;
+    }
+  }
+
+  // The other phone's newer settings / photo, downloaded by CloudSync.
+  void applyCloudSettings(String json, int ts) {
+    prefs.setString(_k('settings'), json);
+    prefs.setInt(_k('settings_ts'), ts);
+    _load();
+    _notifyQuietly();
+  }
+
+  void applyCloudPhoto(String b64, int ts) {
+    photoB64 = b64;
+    prefs.setString(_k('photo'), b64);
+    prefs.setInt(_k('photo_ts'), ts);
+    _notifyQuietly();
+  }
+
   AppStore(this.prefs) {
     _load(firstTime: true);
   }
@@ -135,7 +196,7 @@ class AppStore extends ChangeNotifier {
     if (o == owner) return;
     owner = o;
     _load();
-    notifyListeners();
+    _notifyQuietly(); // only showing another account, nothing changed
   }
 
   // Sign-up from guest mode: the new account inherits the guest's settings
@@ -155,7 +216,11 @@ class AppStore extends ChangeNotifier {
   void setPhoto(String b64) {
     photoB64 = b64;
     prefs.setString(_k('photo'), b64);
-    notifyListeners();
+    if (owner != 'guest') {
+      stampPhoto();
+      onPhotoChanged?.call();
+    }
+    notifyListeners(); // also saves the other fields changed just before
   }
 
   void setMaterialYou(bool v) {
@@ -165,7 +230,7 @@ class AppStore extends ChangeNotifier {
 
   void setDark(bool v) {
     dark = v;
-    notifyListeners();
+    _notifyQuietly(); // a choice per phone: not uploaded
   }
 
   // Call after mutating a line, the lines list, or `selected`.
@@ -174,20 +239,11 @@ class AppStore extends ChangeNotifier {
   @override
   void notifyListeners() {
     super.notifyListeners();
-    prefs.setString(
-      _k('settings'),
-      jsonEncode({
-        'lines': [for (final l in lines) l.toJson()],
-        'selected': selected,
-        'dark': dark,
-        'driverName': driverName,
-        'plateLetters': plateLetters,
-        'plateDigits': plateDigits,
-        'phone': phone,
-        'phone2': phone2,
-        'materialYou': materialYou,
-      }),
-    );
+    prefs.setString(_k('settings'), jsonEncode(_settingsMap()));
+    if (!_quiet && owner != 'guest') {
+      stampSettings();
+      onSettingsChanged?.call();
+    }
   }
 }
 

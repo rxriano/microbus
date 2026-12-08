@@ -49,13 +49,41 @@ class _AuthScreenState extends State<AuthScreen> {
     super.dispose();
   }
 
+  // true = add the guest records to the account, false = keep them as a
+  // guest's, null = cancel.
+  Future<bool?> _askGuestData(int n) => showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('فيه بيانات من وضع الضيف'),
+          content: Text(
+              'عندك $n حركة (رحلات ومصروفات) اتسجّلت وإنت ضيف على الموبايل ده. تضيفها للحساب اللي هتدخل بيه؟'),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('إلغاء')),
+            TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('لا، سيبها للضيف')),
+            FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('أضيفها للحساب')),
+          ],
+        ),
+      );
+
   Future<void> _submit() async {
     if (!_form.currentState!.validate()) return;
+    final a = widget.auth;
+    var moveGuest = true;
+    if (!signUp && a.hasGuestData) {
+      final c = await _askGuestData(a.guestCount);
+      if (c == null || !mounted) return;
+      moveGuest = c;
+    }
     setState(() {
       busy = true;
       error = null;
     });
-    final a = widget.auth;
     final err = signUp
         ? await a.signUp(
             role: role,
@@ -65,7 +93,7 @@ class _AuthScreenState extends State<AuthScreen> {
             password: pass.text,
             phone: toLatinDigits(phone.text.trim()),
           )
-        : await a.signIn(email.text, pass.text);
+        : await a.signIn(email.text, pass.text, moveGuest: moveGuest);
     if (!mounted) return; // on success the gate replaces this screen
     setState(() {
       busy = false;

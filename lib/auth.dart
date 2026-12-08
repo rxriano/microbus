@@ -5,6 +5,7 @@ import 'package:crypto/crypto.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'cloud_sync.dart';
 import 'ledger.dart';
 import 'models.dart';
 
@@ -108,7 +109,12 @@ class AuthController extends ChangeNotifier {
   final SharedPreferences prefs;
   final AppStore store;
   final Ledger ledger;
-  AuthController(this.prefs, this.store, this.ledger);
+  AuthController(this.prefs, this.store, this.ledger) {
+    cloud = CloudSync(store, ledger);
+  }
+
+  // Settings, photo and records in the cloud (users/{uid}/...).
+  late final CloudSync cloud;
 
   final _fa = FirebaseAuth.instance;
   final _db = FirebaseFirestore.instance;
@@ -236,6 +242,7 @@ class AuthController extends ChangeNotifier {
     _useOwner(a.id);
     status = a.role == 'customer' ? AuthStatus.customer : AuthStatus.driver;
     notifyListeners();
+    unawaited(cloud.sync(a.id)); // settings + photo, in the background
   }
 
   // [identifier] is an email (has an @) or a username. null = no such user.
@@ -286,6 +293,7 @@ class AuthController extends ChangeNotifier {
         tx.set(_userDoc(uid), (acc..username = name).toJson());
         return name;
       });
+      unawaited(sendVerification());
       return acc;
     } catch (_) {
       await cred.user?.delete();
@@ -295,7 +303,9 @@ class AuthController extends ChangeNotifier {
 
   // ---- sign in / up / out --------------------------------------------------
 
-  Future<String?> signIn(String identifier, String password) async {
+  // [moveGuest]: add the records made as a guest on this phone to the account.
+  Future<String?> signIn(String identifier, String password,
+      {bool moveGuest = true}) async {
     try {
       final mail = await _emailFor(identifier);
       User? user;
@@ -320,8 +330,7 @@ class AuthController extends ChangeNotifier {
         acc = await _moveLocalAccountToCloud(identifier, password);
         if (acc == null) return _wrongMsg;
       }
-      // Whatever the guest recorded on this phone joins the account.
-      ledger.moveOwner('guest', acc.id);
+      if (moveGuest) ledger.moveOwner('guest', acc.id);
       _enter(acc);
       return null;
     } catch (e) {
@@ -421,7 +430,73 @@ class AuthController extends ChangeNotifier {
     }
   }
 
+  // Records made as a guest on this phone (asked about at sign-in).
+  int get guestCount => ledger.guestCount;
+  bool get hasGuestData => ledger.hasGuestData;
+
+  // ---- email confirmation ----------------------------------------------------
+
+  bool get emailVerified => _fa.currentUser?.emailVerified ?? false;
+
+  Future<String?> sendVerification() async {
+    try {
+      await _fa.currentUser?.sendEmailVerification();
+      return null;
+    } catch (e) {
+      return _msg(e);
+    }
+  }
+
+  // Asks Firebase again: true once the link in the email was opened.
+  Future<bool> refreshVerified() async {
+    try {
+      await _fa.currentUser?.reload();
+    } catch (_) {}
+    notifyListeners();
+    return emailVerified;
+  }
+
+  // ---- delete account --------------------------------------------------------
+
+  // Removes the account everywhere: records, settings, photo, username, profile
+  // and the sign-in itself, then this phone's copy. null = done.
+  Future<String?> deleteAccount(String password) async {
+    final user = _fa.currentUser;
+    final a = current;
+    if (user == null || a == null) return _genericMsg;
+    try {
+      // Deleting an account needs a fresh sign-in.
+      await user.reauthenticateWithCredential(
+          EmailAuthProvider.credential(email: a.email, password: password));
+    } on FirebaseAuthException catch (e) {
+      return _isWrongLogin(e) ? 'الباسورد غلط' : _msg(e);
+    } catch (e) {
+      return _msg(e);
+    }
+    try {
+      cloud.cancel();
+      await cloud.deleteCloudData(a.id);
+      await _nameDoc(a.username).delete();
+      await _userDoc(a.id).delete();
+      await user.delete();
+    } catch (e) {
+      return _msg(e);
+    }
+    final uid = a.id;
+    current = null;
+    await prefs.setBool('guest', false);
+    _useOwner('guest'); // first leave the account, then forget its copies
+    ledger.purgeOwner(uid);
+    for (final k in ['settings', 'photo', 'settings_ts', 'photo_ts', 'profile']) {
+      await prefs.remove('$k:$uid');
+    }
+    status = AuthStatus.signedOut;
+    notifyListeners();
+    return null;
+  }
+
   Future<void> signOut() async {
+    await cloud.flush(); // send edits still waiting, before the session ends
     await _fa.signOut();
     current = null;
     await prefs.setBool('guest', false);

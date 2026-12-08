@@ -646,6 +646,16 @@ class _ProfileScreenState extends State<ProfileScreen> {
         if (ok == true && mounted) _snack('اتغيّر الباسورد ✓');
       });
 
+  Future<void> _deleteAccount() async {
+    final done = await showDialog<bool>(
+      context: context,
+      builder: (_) => _DeleteDialog(auth),
+    );
+    if (done == true && mounted) {
+      Navigator.popUntil(context, (r) => r.isFirst);
+    }
+  }
+
   // ---- UI -----------------------------------------------------------------
 
   @override
@@ -822,11 +832,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
         onChanged: _onUsernameChanged,
       ),
       const SizedBox(height: 4),
-      ListTile(
-        contentPadding: EdgeInsets.zero,
-        leading: const Icon(Icons.email_outlined),
-        title: Text(a.email, textDirection: TextDirection.ltr),
-      ),
+      _EmailTile(a),
       ListTile(
         contentPadding: EdgeInsets.zero,
         leading: const Icon(Icons.lock_outline),
@@ -844,8 +850,168 @@ class _ProfileScreenState extends State<ProfileScreen> {
           a.signOut();
         },
       ),
+      const SizedBox(height: 24),
+      TextButton.icon(
+        style: TextButton.styleFrom(
+            foregroundColor: Theme.of(context).colorScheme.error),
+        icon: const Icon(Icons.delete_forever),
+        label: const Text('حذف الحساب وكل بياناتي'),
+        onPressed: _deleteAccount,
+      ),
     ];
   }
+}
+
+// The email, and whether it was confirmed (the link Firebase mails after sign-up).
+class _EmailTile extends StatefulWidget {
+  final AuthController auth;
+  const _EmailTile(this.auth);
+  @override
+  State<_EmailTile> createState() => _EmailTileState();
+}
+
+class _EmailTileState extends State<_EmailTile> {
+  bool _busy = false;
+  String? _msg;
+
+  Future<void> _send() async {
+    setState(() {
+      _busy = true;
+      _msg = null;
+    });
+    final err = await widget.auth.sendVerification();
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _msg = err ?? 'بعتنالك رسالة التأكيد (بص في الـ Spam كمان)';
+    });
+  }
+
+  Future<void> _check() async {
+    setState(() {
+      _busy = true;
+      _msg = null;
+    });
+    final ok = await widget.auth.refreshVerified();
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _msg = ok ? null : 'لسه ما اتأكدش. افتح الرابط اللي في الرسالة وجرّب تاني';
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final a = widget.auth;
+    final ok = a.emailVerified;
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      ListTile(
+        contentPadding: EdgeInsets.zero,
+        leading:
+            Icon(ok ? Icons.mark_email_read_outlined : Icons.email_outlined),
+        title: Text(a.email, textDirection: TextDirection.ltr),
+        subtitle: Text(ok ? 'الإيميل متأكد ✓' : 'الإيميل لسه ما اتأكدش'),
+      ),
+      if (!ok)
+        Wrap(spacing: 8, children: [
+          TextButton(
+              onPressed: _busy ? null : _send,
+              child: const Text('ابعت رسالة التأكيد')),
+          TextButton(
+              onPressed: _busy ? null : _check,
+              child: const Text('أنا أكدته')),
+        ]),
+      if (_msg != null)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 4),
+          child: Text(_msg!, style: const TextStyle(fontSize: 12)),
+        ),
+    ]);
+  }
+}
+
+// Asks for the password, then deletes the account and all its data.
+class _DeleteDialog extends StatefulWidget {
+  final AuthController auth;
+  const _DeleteDialog(this.auth);
+  @override
+  State<_DeleteDialog> createState() => _DeleteDialogState();
+}
+
+class _DeleteDialogState extends State<_DeleteDialog> {
+  final pass = TextEditingController();
+  bool hide = true;
+  bool busy = false;
+  String? error;
+
+  @override
+  void dispose() {
+    pass.dispose();
+    super.dispose();
+  }
+
+  Future<void> _go() async {
+    if (pass.text.isEmpty) {
+      setState(() => error = 'اكتب الباسورد');
+      return;
+    }
+    setState(() {
+      busy = true;
+      error = null;
+    });
+    final err = await widget.auth.deleteAccount(pass.text);
+    if (!mounted) return;
+    if (err == null) {
+      Navigator.pop(context, true);
+      return;
+    }
+    setState(() {
+      busy = false;
+      error = err;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+        title: const Text('حذف الحساب نهائيًا؟'),
+        content: SingleChildScrollView(
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            const Text(
+                'هيتمسح من السحابة ومن الموبايل ده: حسابك واسم المستخدم والصورة والإعدادات وكل رحلاتك ومصروفاتك. مفيش رجوع.'),
+            const SizedBox(height: 12),
+            TextField(
+              controller: pass,
+              obscureText: hide,
+              textDirection: TextDirection.ltr,
+              decoration: InputDecoration(
+                labelText: 'الباسورد (للتأكيد)',
+                border: const OutlineInputBorder(),
+                errorText: error,
+                suffixIcon: IconButton(
+                  icon: Icon(hide ? Icons.visibility : Icons.visibility_off),
+                  onPressed: () => setState(() => hide = !hide),
+                ),
+              ),
+            ),
+          ]),
+        ),
+        actions: [
+          TextButton(
+              onPressed: busy ? null : () => Navigator.pop(context, false),
+              child: const Text('إلغاء')),
+          FilledButton(
+              style: FilledButton.styleFrom(
+                  backgroundColor: Theme.of(context).colorScheme.error,
+                  foregroundColor: Theme.of(context).colorScheme.onError),
+              onPressed: busy ? null : _go,
+              child: busy
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2))
+                  : const Text('احذف نهائيًا')),
+        ],
+      );
 }
 
 // Asks for the current password, then the new one twice.
