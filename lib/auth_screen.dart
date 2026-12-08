@@ -73,9 +73,21 @@ class _AuthScreenState extends State<AuthScreen> {
     });
   }
 
-  void _forgot() {
-    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text('استعادة الباسورد هتشتغل لما نربط الحسابات بالسحابة')));
+  Future<void> _forgot() async {
+    final id = email.text.trim();
+    final m = ScaffoldMessenger.of(context);
+    if (id.isEmpty) {
+      m.showSnackBar(const SnackBar(
+          content: Text('اكتب الإيميل أو اسم المستخدم الأول')));
+      return;
+    }
+    setState(() => busy = true);
+    final err = await widget.auth.resetPassword(id);
+    if (!mounted) return;
+    setState(() => busy = false);
+    m.showSnackBar(SnackBar(
+        content: Text(err ??
+            'بعتنالك رسالة على الإيميل تغيّر منها الباسورد (بص في الـ Spam كمان)')));
   }
 
   String? _required(String? v) =>
@@ -272,7 +284,7 @@ class _AuthScreenState extends State<AuthScreen> {
                   ),
                   if (!signUp)
                     TextButton(
-                        onPressed: _forgot,
+                        onPressed: busy ? null : _forgot,
                         child: const Text('نسيت الباسورد؟')),
                   const SizedBox(height: 8),
                   const Divider(),

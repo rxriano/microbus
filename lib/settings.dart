@@ -476,7 +476,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
       setState(() {
         _checking = false;
         _userOk = ok;
-        _userMsg = ok ? 'متاح' : 'اسم المستخدم ده مستخدم بالفعل';
+        _userMsg = switch (ok) {
+          true => 'متاح',
+          false => 'اسم المستخدم ده مستخدم بالفعل',
+          null => 'مش قادر أتأكد دلوقتي، اتأكد من النت',
+        };
       });
     });
   }
@@ -810,8 +814,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
           prefixText: '@',
           border: const OutlineInputBorder(),
           suffixIcon: _usernameSuffix(),
-          helperText: _userOk == true ? _userMsg : null,
-          helperStyle: const TextStyle(color: Colors.green),
+          helperText: _userOk == false ? null : _userMsg,
+          helperStyle:
+              TextStyle(color: _userOk == true ? Colors.green : null),
           errorText: _userOk == false ? _userMsg : null,
         ),
         onChanged: _onUsernameChanged,

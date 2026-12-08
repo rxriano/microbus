@@ -1,0 +1,30 @@
+{
+  "project_info": {
+    "project_number": "471485827521",
+    "firebase_url": "https://microbus-c7ebb-default-rtdb.europe-west1.firebasedatabase.app",
+    "project_id": "microbus-c7ebb",
+    "storage_bucket": "microbus-c7ebb.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:471485827521:android:aea272df8b73c41e3b8740",
+        "android_client_info": {
+          "package_name": "com.riano.microbus"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCALz2xp5O7nPsAugJ0s0enRY_nIeS7ed0"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
