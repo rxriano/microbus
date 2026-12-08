@@ -13,8 +13,10 @@ Future<void> main() async {
   final prefs = await SharedPreferences.getInstance();
   final store = AppStore(prefs);
   final ledger = Ledger(prefs);
+  // init() runs before the trip is loaded, so the trip sees the signed-in
+  // account's lines (it has no awaits: it finishes right away).
+  final auth = AuthController(prefs, store, ledger)..init();
   final trip = TripState(store, prefs, ledger);
-  final auth = AuthController(prefs, store)..init();
   runApp(MicrobusApp(store, trip, auth));
 }
 
@@ -174,7 +176,9 @@ class _TripScreenState extends State<TripScreen> {
             alignment: Alignment.center,
             child: DefaultTextStyle(
               style: TextStyle(color: fg),
-              child: Column(mainAxisSize: MainAxisSize.min, children: [
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
                 Text('$n', style: const TextStyle(fontWeight: FontWeight.bold)),
                 if (r?.dest != null)
                   Text(r!.dest!,
@@ -199,6 +203,7 @@ class _TripScreenState extends State<TripScreen> {
                             const TextStyle(fontSize: 11, color: Colors.black)),
                   ),
               ]),
+              ),
             ),
           ),
         ),
@@ -341,6 +346,73 @@ class _TripScreenState extends State<TripScreen> {
         ),
       );
 
+  Future<void> _alightArrived() async {
+    final n = s.arrivedSeats.length;
+    final unpaid = s.arrivedUnpaid;
+    final change = s.arrivedChange;
+    if (unpaid == 0 && change == 0) {
+      s.alightArrived();
+      return;
+    }
+    final choice = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('نزّل $n راكب؟'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (unpaid > 0)
+              Text('$unpaid منهم لسه ما دفعوش، وفلوسهم هتفضل في "المتبقي".'),
+            if (change > 0) Text('باقي لهم $change لسه ما اتسلّمش.'),
+          ],
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
+          if (change > 0)
+            FilledButton.tonal(
+                onPressed: () => Navigator.pop(ctx, 'paid'),
+                child: const Text('سلّمت الباقي ونزّلهم')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, 'go'),
+              child: Text(change > 0 ? 'نزّلهم من غير تسليم' : 'نزّلهم')),
+        ],
+      ),
+    );
+    if (choice == 'paid') s.alightArrived(deliverChange: true);
+    if (choice == 'go') s.alightArrived();
+  }
+
+  Widget _alightButton() {
+    final n = s.arrivedSeats.length;
+    final change = s.arrivedChange;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: SizedBox(
+        width: double.infinity,
+        child: FilledButton(
+          style: FilledButton.styleFrom(
+              backgroundColor: Colors.red.shade600,
+              foregroundColor: Colors.white),
+          onPressed: _alightArrived,
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Row(mainAxisSize: MainAxisSize.min, children: [
+                const Icon(Icons.logout),
+                const SizedBox(width: 8),
+                Text('نزّل اللي وصلوا ($n)'),
+              ]),
+              if (change > 0)
+                Text('فيهم باقي $change', style: const TextStyle(fontSize: 12)),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _controls() => Padding(
         padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
         child: s.running
@@ -358,7 +430,9 @@ class _TripScreenState extends State<TripScreen> {
                         builder: (_) => PaySheet(s),
                       ),
                     ),
-                  ),
+                  )
+                else if (s.arrivedSeats.isNotEmpty)
+                  _alightButton(),
                 Row(children: [
                   FilledButton.tonal(
                       onPressed:

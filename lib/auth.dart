@@ -1,85 +1,205 @@
-import 'dart:async';
-import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:firebase_auth/firebase_auth.dart';
-import 'package:firebase_core/firebase_core.dart';
+import 'dart:convert';
+import 'dart:math';
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'ledger.dart';
 import 'models.dart';
 
 enum Role { driver, customer }
 
 enum AuthStatus { loading, signedOut, guest, driver, customer }
 
-const _notReadyMsg = 'الحسابات لسه ما اتفعّلتش على التطبيق ده';
 const _genericMsg = 'حصلت مشكلة، جرّب تاني';
+const _wrongMsg = 'الإيميل (أو اسم المستخدم) أو الباسورد غلط';
+
+// One account, kept on this phone for now. The password is never stored:
+// only a salted, repeatedly-hashed copy of it.
+class Account {
+  final String id;
+  final String email; // lower case
+  String username; // lower case, unique
+  final String role; // 'driver' | 'customer'
+  String first;
+  String last;
+  String phone;
+  final String salt;
+  final String hash;
+  final int createdAt;
+
+  Account({
+    required this.id,
+    required this.email,
+    required this.username,
+    required this.role,
+    required this.first,
+    required this.last,
+    required this.phone,
+    required this.salt,
+    required this.hash,
+    required this.createdAt,
+  });
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'email': email,
+        'username': username,
+        'role': role,
+        'first': first,
+        'last': last,
+        'phone': phone,
+        'salt': salt,
+        'hash': hash,
+        'createdAt': createdAt,
+      };
+
+  factory Account.fromJson(Map<String, dynamic> j) => Account(
+        id: j['id'] as String,
+        email: j['email'] as String,
+        username: j['username'] as String,
+        role: (j['role'] as String?) ?? 'driver',
+        first: (j['first'] as String?) ?? '',
+        last: (j['last'] as String?) ?? '',
+        phone: (j['phone'] as String?) ?? '',
+        salt: j['salt'] as String,
+        hash: j['hash'] as String,
+        createdAt: (j['createdAt'] as num?)?.toInt() ?? 0,
+      );
+}
+
+String _hash(String password, String salt) {
+  List<int> d = utf8.encode('$salt:$password');
+  for (var i = 0; i < 2000; i++) {
+    d = sha256.convert(d).bytes;
+  }
+  return base64Encode(d);
+}
+
+String _newSalt() {
+  final r = Random.secure();
+  return base64Encode(List<int>.generate(16, (_) => r.nextInt(256)));
+}
+
+String _newId() =>
+    'u${DateTime.now().microsecondsSinceEpoch.toRadixString(36)}'
+    '${Random().nextInt(1 << 20).toRadixString(36)}';
+
+bool _same(String a, String b) {
+  if (a.length != b.length) return false;
+  var diff = 0;
+  for (var i = 0; i < a.length; i++) {
+    diff |= a.codeUnitAt(i) ^ b.codeUnitAt(i);
+  }
+  return diff == 0;
+}
 
 class AuthController extends ChangeNotifier {
   final SharedPreferences prefs;
   final AppStore store;
-  AuthController(this.prefs, this.store);
+  final Ledger ledger;
+  AuthController(this.prefs, this.store, this.ledger);
 
-  bool firebaseReady = false;
   AuthStatus status = AuthStatus.loading;
-  String? _pendingRole; // role chosen during sign-up, before Firestore has it
-  StreamSubscription<User?>? _sub;
+  Account? current;
+  List<Account> _accounts = [];
 
   bool get _guestFlag => prefs.getBool('guest') ?? false;
 
-  String get displayName => firebaseReady
-      ? (FirebaseAuth.instance.currentUser?.displayName ?? store.driverName)
-      : store.driverName;
+  // Whose data the app shows: the account id, or 'guest'.
+  String get ownerId => current?.id ?? 'guest';
+  String get username => current?.username ?? '';
+  String get email => current?.email ?? '';
 
-  // If Firebase isn't configured yet, the app still works as guest-only.
-  Future<void> init() async {
-    try {
-      await Firebase.initializeApp();
-      firebaseReady = true;
-    } catch (_) {
-      firebaseReady = false;
-    }
-    if (firebaseReady) {
-      _sub = FirebaseAuth.instance.authStateChanges().listen(_onUser);
-    } else {
-      status = _guestFlag ? AuthStatus.guest : AuthStatus.signedOut;
-      notifyListeners();
-    }
+  String get displayName {
+    final a = current;
+    if (a == null) return store.driverName;
+    final full = '${a.first} ${a.last}'.trim();
+    return full.isEmpty ? a.username : full;
   }
 
-  Future<void> _onUser(User? u) async {
-    if (u == null) {
-      status = _guestFlag ? AuthStatus.guest : AuthStatus.signedOut;
-      notifyListeners();
+  // The username every new account starts with: the part of the email before
+  // the @ (abc@gmail.com -> abc). A number is added if it is already taken.
+  static String defaultUsername(String email) {
+    final local = email.trim().toLowerCase().split('@').first;
+    final clean = local.replaceAll(RegExp(r'[^a-z0-9._-]'), '');
+    return clean.isEmpty ? 'user' : clean;
+  }
+
+  Future<void> init() async {
+    _accounts = _readAccounts();
+    final sid = prefs.getString('session');
+    Account? acc;
+    for (final a in _accounts) {
+      if (a.id == sid) acc = a;
+    }
+    if (acc != null) {
+      _enter(acc);
       return;
     }
-    String? role = _pendingRole ?? prefs.getString('role_${u.uid}');
-    if (_pendingRole == null) {
-      try {
-        final doc = await FirebaseFirestore.instance
-            .collection('users')
-            .doc(u.uid)
-            .get()
-            .timeout(const Duration(seconds: 6));
-        final r = doc.data()?['role'] as String?;
-        if (r != null) {
-          role = r;
-          await prefs.setString('role_${u.uid}', r);
-        }
-      } catch (_) {
-        // offline or rules not set: fall back to the cached role
-      }
-    }
-    status = role == 'customer' ? AuthStatus.customer : AuthStatus.driver;
+    _useOwner('guest');
+    status = _guestFlag ? AuthStatus.guest : AuthStatus.signedOut;
     notifyListeners();
   }
 
-  Future<String?> signIn(String email, String password) async {
-    if (!firebaseReady) return _notReadyMsg;
+  List<Account> _readAccounts() {
+    final raw = prefs.getString('accounts');
+    if (raw == null) return [];
     try {
-      await FirebaseAuth.instance
-          .signInWithEmailAndPassword(email: email.trim(), password: password);
+      return [
+        for (final e in jsonDecode(raw) as List)
+          Account.fromJson(e as Map<String, dynamic>)
+      ];
+    } catch (_) {
+      return [];
+    }
+  }
+
+  Future<void> _saveAccounts() => prefs.setString(
+      'accounts', jsonEncode([for (final a in _accounts) a.toJson()]));
+
+  void _useOwner(String o) {
+    store.switchOwner(o);
+    ledger.setOwner(o);
+  }
+
+  void _enter(Account a) {
+    current = a;
+    prefs.setString('session', a.id);
+    _useOwner(a.id);
+    status = a.role == 'customer' ? AuthStatus.customer : AuthStatus.driver;
+    notifyListeners();
+  }
+
+  String _freeUsername(String base) {
+    var name = base;
+    var i = 2;
+    while (_accounts.any((a) => a.username == name)) {
+      name = '$base$i';
+      i++;
+    }
+    return name;
+  }
+
+  // [identifier] is an email (has an @) or a username.
+  Account? _find(String identifier) {
+    final t = identifier.trim().toLowerCase();
+    if (t.isEmpty) return null;
+    for (final a in _accounts) {
+      if (t.contains('@') ? a.email == t : a.username == t) return a;
+    }
+    return null;
+  }
+
+  Future<String?> signIn(String identifier, String password) async {
+    try {
+      final acc = _find(identifier);
+      if (acc == null || !_same(acc.hash, _hash(password, acc.salt))) {
+        return _wrongMsg;
+      }
+      // Whatever the guest recorded on this phone joins the account.
+      ledger.moveOwner('guest', acc.id);
+      _enter(acc);
       return null;
-    } on FirebaseAuthException catch (e) {
-      return _msg(e.code);
     } catch (_) {
       return _genericMsg;
     }
@@ -93,63 +213,51 @@ class AuthController extends ChangeNotifier {
     required String password,
     String phone = '',
   }) async {
-    if (!firebaseReady) return _notReadyMsg;
-    _pendingRole = role.name;
     try {
-      final cred = await FirebaseAuth.instance
-          .createUserWithEmailAndPassword(email: email.trim(), password: password);
-      final user = cred.user!;
-      final full = '$first $last'.trim();
-      await user.updateDisplayName(full);
-      await prefs.setString('role_${user.uid}', role.name);
-      store.driverName = full;
-      store.phone = phone;
-      store.changed();
-      try {
-        await FirebaseFirestore.instance.collection('users').doc(user.uid).set({
-          'role': role.name,
-          'firstName': first,
-          'lastName': last,
-          'email': email.trim(),
-          'phone': phone,
-          'createdAt': FieldValue.serverTimestamp(),
-        });
-      } catch (_) {
-        // the role is cached locally; Firestore can catch up later
+      final mail = email.trim().toLowerCase();
+      if (_accounts.any((a) => a.email == mail)) {
+        return 'الإيميل ده مسجّل قبل كده';
       }
-      _pendingRole = null;
-      await _onUser(user);
+      final salt = _newSalt();
+      final acc = Account(
+        id: _newId(),
+        email: mail,
+        username: _freeUsername(defaultUsername(mail)),
+        role: role.name,
+        first: first,
+        last: last,
+        phone: phone,
+        salt: salt,
+        hash: _hash(password, salt),
+        createdAt: DateTime.now().millisecondsSinceEpoch,
+      );
+      _accounts.add(acc);
+      await _saveAccounts();
+      // The guest's records and settings move into the new account.
+      ledger.moveOwner('guest', acc.id);
+      store.moveGuestTo(acc.id);
+      store.driverName = '$first $last'.trim();
+      if (phone.isNotEmpty) store.phone = phone;
+      store.changed();
+      _enter(acc);
       return null;
-    } on FirebaseAuthException catch (e) {
-      _pendingRole = null;
-      return _msg(e.code);
-    } catch (_) {
-      _pendingRole = null;
-      return _genericMsg;
-    }
-  }
-
-  Future<String?> resetPassword(String email) async {
-    if (!firebaseReady) return _notReadyMsg;
-    try {
-      await FirebaseAuth.instance.sendPasswordResetEmail(email: email.trim());
-      return null;
-    } on FirebaseAuthException catch (e) {
-      return _msg(e.code);
     } catch (_) {
       return _genericMsg;
     }
   }
 
   Future<void> signOut() async {
-    if (firebaseReady) await FirebaseAuth.instance.signOut();
+    current = null;
+    await prefs.remove('session');
     await prefs.setBool('guest', false);
+    _useOwner('guest');
     status = AuthStatus.signedOut;
     notifyListeners();
   }
 
   Future<void> continueAsGuest() async {
     await prefs.setBool('guest', true);
+    _useOwner('guest');
     status = AuthStatus.guest;
     notifyListeners();
   }
@@ -158,32 +266,5 @@ class AuthController extends ChangeNotifier {
     await prefs.setBool('guest', false);
     status = AuthStatus.signedOut;
     notifyListeners();
-  }
-
-  String _msg(String code) {
-    switch (code) {
-      case 'invalid-email':
-        return 'الإيميل مش صحيح';
-      case 'user-not-found':
-      case 'wrong-password':
-      case 'invalid-credential':
-        return 'الإيميل أو الباسورد غلط';
-      case 'email-already-in-use':
-        return 'الإيميل ده مسجّل قبل كده';
-      case 'weak-password':
-        return 'الباسورد ضعيف';
-      case 'network-request-failed':
-        return 'مفيش نت. اتأكد من الاتصال وجرّب تاني';
-      case 'too-many-requests':
-        return 'محاولات كتير. استنى شوية وجرّب تاني';
-      default:
-        return 'حصلت مشكلة ($code)';
-    }
-  }
-
-  @override
-  void dispose() {
-    _sub?.cancel();
-    super.dispose();
   }
 }

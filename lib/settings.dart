@@ -552,6 +552,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
       ];
     }
     return [
+      ListTile(
+        contentPadding: EdgeInsets.zero,
+        leading: const Icon(Icons.alternate_email),
+        title: Text(a.username, textDirection: TextDirection.ltr),
+        subtitle: Text(a.email, textDirection: TextDirection.ltr),
+      ),
       OutlinedButton.icon(
         icon: const Icon(Icons.logout),
         label: const Text('تسجيل الخروج'),

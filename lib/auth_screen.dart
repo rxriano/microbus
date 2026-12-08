@@ -55,20 +55,9 @@ class _AuthScreenState extends State<AuthScreen> {
     });
   }
 
-  Future<void> _forgot() async {
-    final e = email.text.trim();
-    if (!e.contains('@')) {
-      setState(() => error = 'اكتب إيميلك الأول');
-      return;
-    }
-    final err = await widget.auth.resetPassword(e);
-    if (!mounted) return;
-    if (err != null) {
-      setState(() => error = err);
-      return;
-    }
+  void _forgot() {
     ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text('بعتنالك رابط لتغيير الباسورد على إيميلك')));
+        content: Text('استعادة الباسورد هتشتغل لما نربط الحسابات بالسحابة')));
   }
 
   String? _required(String? v) =>
@@ -92,14 +81,6 @@ class _AuthScreenState extends State<AuthScreen> {
                   const Text('microbus',
                       style: TextStyle(fontSize: 26, fontWeight: FontWeight.bold)),
                   const SizedBox(height: 16),
-                  if (!a.firebaseReady)
-                    const Card(
-                      child: Padding(
-                        padding: EdgeInsets.all(12),
-                        child: Text(
-                            'الحسابات لسه ما اتفعّلتش على التطبيق ده. تقدر تكمّل كضيف.'),
-                      ),
-                    ),
                   SegmentedButton<bool>(
                     segments: const [
                       ButtonSegment(value: false, label: Text('تسجيل الدخول')),
@@ -155,13 +136,31 @@ class _AuthScreenState extends State<AuthScreen> {
                     controller: email,
                     keyboardType: TextInputType.emailAddress,
                     textDirection: TextDirection.ltr,
-                    validator: (v) => RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$')
-                            .hasMatch((v ?? '').trim())
-                        ? null
-                        : 'اكتب إيميل صحيح',
-                    decoration: const InputDecoration(
-                        labelText: 'الإيميل', border: OutlineInputBorder()),
+                    onChanged: (_) {
+                      if (signUp) setState(() {});
+                    },
+                    validator: (v) {
+                      final t = (v ?? '').trim();
+                      if (!signUp) return t.isEmpty ? 'مطلوب' : null;
+                      return RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(t)
+                          ? null
+                          : 'اكتب إيميل صحيح';
+                    },
+                    decoration: InputDecoration(
+                        labelText: signUp ? 'الإيميل' : 'الإيميل أو اسم المستخدم',
+                        border: const OutlineInputBorder()),
                   ),
+                  if (signUp && email.text.contains('@'))
+                    Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: Text(
+                            'اسم المستخدم: ${AuthController.defaultUsername(email.text)}',
+                            textDirection: TextDirection.ltr,
+                            style: const TextStyle(fontSize: 12)),
+                      ),
+                    ),
                   const SizedBox(height: 12),
                   if (signUp) ...[
                     TextFormField(
@@ -220,7 +219,7 @@ class _AuthScreenState extends State<AuthScreen> {
                   SizedBox(
                     width: double.infinity,
                     child: FilledButton(
-                      onPressed: (busy || !a.firebaseReady) ? null : _submit,
+                      onPressed: busy ? null : _submit,
                       child: Padding(
                         padding: const EdgeInsets.symmetric(vertical: 12),
                         child: busy
@@ -235,7 +234,7 @@ class _AuthScreenState extends State<AuthScreen> {
                   ),
                   if (!signUp)
                     TextButton(
-                        onPressed: a.firebaseReady ? _forgot : null,
+                        onPressed: _forgot,
                         child: const Text('نسيت الباسورد؟')),
                   const SizedBox(height: 8),
                   const Divider(),

@@ -37,6 +37,7 @@ extension EntryKindX on EntryKind {
 
 class Entry {
   final String id;
+  String owner; // 'guest' or the account id
   String day; // yyyy-MM-dd
   EntryKind kind;
   int amount;
@@ -48,10 +49,18 @@ class Entry {
     required this.kind,
     required this.amount,
     this.note = '',
+    this.owner = 'guest',
   });
 
   Map<String, dynamic> toJson() =>
-      {'id': id, 'day': day, 'kind': kind.name, 'amount': amount, 'note': note};
+      {
+        'id': id,
+        'owner': owner,
+        'day': day,
+        'kind': kind.name,
+        'amount': amount,
+        'note': note,
+      };
 
   factory Entry.fromJson(Map<String, dynamic> j) => Entry(
         id: j['id'] as String,
@@ -60,6 +69,7 @@ class Entry {
             orElse: () => EntryKind.other),
         amount: (j['amount'] as num).toInt(),
         note: (j['note'] as String?) ?? '',
+        owner: (j['owner'] as String?) ?? 'guest',
       );
 }
 
@@ -74,6 +84,9 @@ class Ledger extends ChangeNotifier {
   final SharedPreferences prefs;
   final List<Entry> entries = [];
   int _seq = 0;
+
+  // Whose records the screens show: 'guest' or the signed-in account id.
+  String owner = 'guest';
 
   Ledger(this.prefs) {
     _load();
@@ -97,13 +110,36 @@ class Ledger extends ChangeNotifier {
 
   String _newId() => '${DateTime.now().microsecondsSinceEpoch}_${_seq++}';
 
+  void setOwner(String o) {
+    if (o == owner) return;
+    owner = o;
+    notifyListeners();
+  }
+
+  // Moves every record of [from] to [to] (guest data -> the account).
+  void moveOwner(String from, String to) {
+    var moved = false;
+    for (final e in entries) {
+      if (e.owner == from) {
+        e.owner = to;
+        moved = true;
+      }
+    }
+    if (moved) {
+      _save();
+      notifyListeners();
+    }
+  }
+
   List<Entry> forDay(String day) =>
-      entries.where((e) => e.day == day).toList();
+      entries.where((e) => e.owner == owner && e.day == day).toList();
 
   List<Entry> forMonth(int year, int month) {
     final prefix =
         '${year.toString().padLeft(4, '0')}-${month.toString().padLeft(2, '0')}-';
-    return entries.where((e) => e.day.startsWith(prefix)).toList();
+    return entries
+        .where((e) => e.owner == owner && e.day.startsWith(prefix))
+        .toList();
   }
 
   // Net (income - expenses) for every day of the month that has entries.
@@ -117,8 +153,13 @@ class Ledger extends ChangeNotifier {
   }
 
   void add(String day, EntryKind kind, int amount, String note) {
-    entries.add(
-        Entry(id: _newId(), day: day, kind: kind, amount: amount, note: note));
+    entries.add(Entry(
+        id: _newId(),
+        owner: owner,
+        day: day,
+        kind: kind,
+        amount: amount,
+        note: note));
     _save();
     notifyListeners();
   }

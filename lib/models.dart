@@ -82,9 +82,30 @@ class AppStore extends ChangeNotifier {
   String photoB64 = ''; // stored under its own key
   bool materialYou = false;
 
+  // Settings are kept per account ('guest' when nobody is signed in).
+  String owner = 'guest';
+  String _k(String base) => '$base:$owner';
+
   AppStore(this.prefs) {
-    photoB64 = prefs.getString('photo') ?? '';
-    final raw = prefs.getString('settings');
+    _load(firstTime: true);
+  }
+
+  void _load({bool firstTime = false}) {
+    var raw = prefs.getString(_k('settings'));
+    photoB64 = prefs.getString(_k('photo')) ?? '';
+    if (owner == 'guest') {
+      // data saved before accounts existed
+      raw ??= prefs.getString('settings');
+      if (photoB64.isEmpty) photoB64 = prefs.getString('photo') ?? '';
+    }
+    lines = [];
+    selected = 0;
+    driverName = '';
+    plateLetters = '';
+    plateDigits = '';
+    phone = '';
+    phone2 = '';
+    materialYou = false;
     if (raw != null) {
       try {
         final j = jsonDecode(raw) as Map<String, dynamic>;
@@ -93,7 +114,8 @@ class AppStore extends ChangeNotifier {
             Line.fromJson(e as Map<String, dynamic>)
         ];
         selected = (j['selected'] as int?) ?? 0;
-        dark = (j['dark'] as bool?) ?? false;
+        // dark mode is a device choice: only read at app start
+        if (firstTime) dark = (j['dark'] as bool?) ?? false;
         driverName = (j['driverName'] as String?) ?? '';
         plateLetters = (j['plateLetters'] as String?) ?? '';
         plateDigits = (j['plateDigits'] as String?) ?? '';
@@ -108,11 +130,31 @@ class AppStore extends ChangeNotifier {
     selected = selected.clamp(0, lines.length - 1).toInt();
   }
 
+  // Sign in / sign out: show another account's settings.
+  void switchOwner(String o) {
+    if (o == owner) return;
+    owner = o;
+    _load();
+    notifyListeners();
+  }
+
+  // Sign-up from guest mode: the new account inherits the guest's settings
+  // (lines, fares, profile, photo) and the guest slot is cleared.
+  void moveGuestTo(String newOwner) {
+    if (owner != 'guest') return;
+    owner = newOwner;
+    prefs.setString(_k('photo'), photoB64);
+    notifyListeners(); // saves the settings under the new account
+    for (final k in ['settings:guest', 'photo:guest', 'settings', 'photo']) {
+      prefs.remove(k);
+    }
+  }
+
   Line get line => lines[selected];
 
   void setPhoto(String b64) {
     photoB64 = b64;
-    prefs.setString('photo', b64);
+    prefs.setString(_k('photo'), b64);
     notifyListeners();
   }
 
@@ -133,7 +175,7 @@ class AppStore extends ChangeNotifier {
   void notifyListeners() {
     super.notifyListeners();
     prefs.setString(
-      'settings',
+      _k('settings'),
       jsonEncode({
         'lines': [for (final l in lines) l.toJson()],
         'selected': selected,
@@ -247,6 +289,31 @@ class TripState extends ChangeNotifier {
         stations.indexOf(r.dest!) <= current;
   }
 
+  // Seats whose passenger has reached the stop (the red seats).
+  List<int> get arrivedSeats => [
+        for (final r in rides)
+          if (r.open && arrived(r.seat)) r.seat
+      ]..sort();
+
+  // Arrived passengers who have not paid yet.
+  int get arrivedUnpaid =>
+      arrivedSeats.where((n) => active(n)?.groupId == null).length;
+
+  // Change still owed to the passengers who have reached their stop.
+  int get arrivedChange {
+    final ids = <int>{};
+    for (final n in arrivedSeats) {
+      final g = active(n)?.groupId;
+      if (g != null) ids.add(g);
+    }
+    var t = 0;
+    for (final id in ids) {
+      final g = groups[id]!;
+      if (g.change > 0 && !g.changeDone) t += g.change;
+    }
+    return t;
+  }
+
   // Change badge shown once per payment group, on its lowest open seat.
   String? changeBadge(int seat) {
     final r = active(seat);
@@ -338,6 +405,20 @@ class TripState extends ChangeNotifier {
   void deliverChange(int seat) {
     final r = active(seat);
     if (r?.groupId != null) groups[r!.groupId!]!.changeDone = true;
+    notifyListeners();
+  }
+
+  // Drop everyone whose stop was reached, in one tap.
+  void alightArrived({bool deliverChange = false}) {
+    for (final n in arrivedSeats) {
+      final r = active(n);
+      if (r == null) continue;
+      if (deliverChange && r.groupId != null) {
+        groups[r.groupId!]!.changeDone = true;
+      }
+      r.open = false;
+      selected.remove(n);
+    }
     notifyListeners();
   }
 
