@@ -22,6 +22,24 @@ class _AuthScreenState extends State<AuthScreen> {
   bool busy = false;
   bool hide = true;
   String? error;
+  // Came from guest mode: name and phone are already known.
+  bool fromGuest = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final a = widget.auth;
+    if (a.openSignUp) {
+      a.openSignUp = false;
+      fromGuest = true;
+      signUp = true;
+      role = Role.driver; // guest data is driver data
+      final (f, l) = AuthController.splitName(a.store.driverName);
+      first.text = f;
+      last.text = l;
+      phone.text = a.store.phone;
+    }
+  }
 
   @override
   void dispose() {
@@ -93,7 +111,24 @@ class _AuthScreenState extends State<AuthScreen> {
                     }),
                   ),
                   const SizedBox(height: 16),
-                  if (signUp) ...[
+                  if (signUp && fromGuest) ...[
+                    Card(
+                      margin: EdgeInsets.zero,
+                      child: Padding(
+                        padding: const EdgeInsets.all(12),
+                        child: Row(children: [
+                          const Icon(Icons.cloud_upload_outlined),
+                          const SizedBox(width: 10),
+                          const Expanded(
+                            child: Text(
+                                'هننقل بياناتك الحالية للحساب الجديد. اكتب الإيميل والباسورد بس.'),
+                          ),
+                        ]),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                  ],
+                  if (signUp && !fromGuest) ...[
                     SegmentedButton<Role>(
                       segments: const [
                         ButtonSegment(
@@ -109,6 +144,8 @@ class _AuthScreenState extends State<AuthScreen> {
                       onSelectionChanged: (s) => setState(() => role = s.first),
                     ),
                     const SizedBox(height: 12),
+                  ],
+                  if (signUp) ...[
                     Row(children: [
                       Expanded(
                         child: TextFormField(
@@ -123,7 +160,7 @@ class _AuthScreenState extends State<AuthScreen> {
                       Expanded(
                         child: TextFormField(
                           controller: last,
-                          validator: _required,
+                          validator: fromGuest ? null : _required,
                           decoration: const InputDecoration(
                               labelText: 'الاسم التاني',
                               border: OutlineInputBorder()),
@@ -134,6 +171,7 @@ class _AuthScreenState extends State<AuthScreen> {
                   ],
                   TextFormField(
                     controller: email,
+                    autofocus: fromGuest,
                     keyboardType: TextInputType.emailAddress,
                     textDirection: TextDirection.ltr,
                     onChanged: (_) {

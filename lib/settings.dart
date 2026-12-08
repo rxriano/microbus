@@ -1,7 +1,11 @@
+import 'dart:async';
 import 'dart:convert';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'auth.dart';
+import 'avatar_cropper.dart';
 import 'models.dart';
 import 'profile.dart';
 
@@ -364,6 +368,8 @@ class _FareTablePageState extends State<FareTablePage> {
       );
 }
 
+enum _Choice { save, discard, cancel }
+
 class ProfileScreen extends StatefulWidget {
   final AppStore store;
   final AuthController auth;
@@ -372,44 +378,218 @@ class ProfileScreen extends StatefulWidget {
   State<ProfileScreen> createState() => _ProfileScreenState();
 }
 
+// Nothing is written until "حفظ". Leaving with unsaved changes (back button,
+// back swipe, sign out...) asks first: save, discard, or stay.
 class _ProfileScreenState extends State<ProfileScreen> {
   AppStore get store => widget.store;
-  late final name = TextEditingController(text: store.driverName);
-  late final phone = TextEditingController(text: store.phone);
-  late final phone2 = TextEditingController(text: store.phone2);
-  late final letters = TextEditingController(text: store.plateLetters);
-  late final digits = TextEditingController(text: store.plateDigits);
+  AuthController get auth => widget.auth;
+  bool get _signedIn => auth.current != null;
+
+  final name = TextEditingController();
+  final phone = TextEditingController();
+  final phone2 = TextEditingController();
+  final letters = TextEditingController();
+  final digits = TextEditingController();
+  final username = TextEditingController();
   final _picker = ImagePicker();
+
+  String _photo = ''; // draft photo (base64), saved with the rest
+  Map<String, String> _saved = {}; // values as last saved
+  bool _saving = false;
+
+  // username check
+  Timer? _debounce;
+  bool _checking = false;
+  bool? _userOk;
+  String? _userMsg;
+
+  @override
+  void initState() {
+    super.initState();
+    _reset();
+  }
 
   @override
   void dispose() {
-    for (final c in [name, phone, phone2, letters, digits]) {
+    _debounce?.cancel();
+    for (final c in [name, phone, phone2, letters, digits, username]) {
       c.dispose();
     }
     super.dispose();
   }
 
-  void _save() {
-    store.driverName = name.text.trim();
-    store.phone = toLatinDigits(phone.text.trim());
-    store.phone2 = toLatinDigits(phone2.text.trim());
-    store.plateLetters = letters.text.trim();
-    store.plateDigits = toLatinDigits(digits.text.trim());
-    store.changed();
-    setState(() {});
+  // Puts the fields back to what is saved.
+  void _reset() {
+    _debounce?.cancel();
+    name.text = store.driverName;
+    phone.text = store.phone;
+    phone2.text = store.phone2;
+    letters.text = store.plateLetters;
+    digits.text = store.plateDigits;
+    username.text = auth.username;
+    _photo = store.photoB64;
+    _saved = _values();
+    _checking = false;
+    _userOk = null;
+    _userMsg = null;
   }
+
+  Map<String, String> _values() => {
+        'name': name.text.trim(),
+        'phone': toLatinDigits(phone.text.trim()),
+        'phone2': toLatinDigits(phone2.text.trim()),
+        'letters': letters.text.trim(),
+        'digits': toLatinDigits(digits.text.trim()),
+        'username': username.text.trim().toLowerCase(),
+        'photo': _photo,
+      };
+
+  bool get _dirty => !mapEquals(_values(), _saved);
+
+  void _snack(String m) =>
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m)));
+
+  // ---- username -----------------------------------------------------------
+
+  void _onUsernameChanged(String v) {
+    _debounce?.cancel();
+    final u = v.trim().toLowerCase();
+    setState(() {
+      _checking = false;
+      _userOk = null;
+      _userMsg = null;
+    });
+    if (u == _saved['username']) return;
+    final bad = AuthController.usernameError(u);
+    if (bad != null) {
+      setState(() {
+        _userOk = false;
+        _userMsg = bad;
+      });
+      return;
+    }
+    setState(() => _checking = true);
+    _debounce = Timer(const Duration(milliseconds: 400), () async {
+      final ok = await auth.isUsernameAvailable(u);
+      // ignore the answer if the text changed meanwhile
+      if (!mounted || username.text.trim().toLowerCase() != u) return;
+      setState(() {
+        _checking = false;
+        _userOk = ok;
+        _userMsg = ok ? 'متاح' : 'اسم المستخدم ده مستخدم بالفعل';
+      });
+    });
+  }
+
+  // ---- save / discard -----------------------------------------------------
+
+  Future<bool> _save() async {
+    if (_phoneError(phone.text) != null || _phoneError(phone2.text) != null) {
+      _snack('صحّح رقم التليفون الأول');
+      return false;
+    }
+    setState(() => _saving = true);
+    try {
+      final v = _values();
+      if (_signedIn && v['username'] != _saved['username']) {
+        final err = await auth.changeUsername(v['username']!);
+        if (err != null) {
+          if (mounted) {
+            setState(() {
+              _userOk = false;
+              _userMsg = err;
+            });
+            _snack(err);
+          }
+          return false;
+        }
+      }
+      store.driverName = v['name']!;
+      store.phone = v['phone']!;
+      store.phone2 = v['phone2']!;
+      store.plateLetters = v['letters']!;
+      store.plateDigits = v['digits']!;
+      if (v['photo'] != store.photoB64) {
+        store.setPhoto(v['photo']!); // also saves the fields above
+      } else {
+        store.changed();
+      }
+      if (_signedIn) {
+        await auth.updateProfile(fullName: v['name']!, phone: v['phone']!);
+      }
+      if (mounted) setState(_reset);
+      return true;
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<_Choice> _ask() async =>
+      await showDialog<_Choice>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('حفظ التغييرات؟'),
+          content: const Text('عدّلت في البروفايل. تحب تحفظ التعديلات ولا تتجاهلها؟'),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(ctx, _Choice.cancel),
+                child: const Text('إلغاء')),
+            TextButton(
+                onPressed: () => Navigator.pop(ctx, _Choice.discard),
+                child: const Text('تجاهل')),
+            FilledButton(
+                onPressed: () => Navigator.pop(ctx, _Choice.save),
+                child: const Text('حفظ')),
+          ],
+        ),
+      ) ??
+      _Choice.cancel;
+
+  // The save button in the app bar.
+  Future<void> _onSavePressed() async {
+    switch (await _ask()) {
+      case _Choice.save:
+        if (await _save() && mounted) _snack('اتحفظ ✓');
+      case _Choice.discard:
+        setState(_reset);
+      case _Choice.cancel:
+        break;
+    }
+  }
+
+  // Before leaving the screen: true = go ahead.
+  Future<bool> _confirmLeave() async {
+    if (!_dirty) return true;
+    switch (await _ask()) {
+      case _Choice.save:
+        return _save();
+      case _Choice.discard:
+        return true;
+      case _Choice.cancel:
+        return false;
+    }
+  }
+
+  // Back button / back swipe while there are unsaved changes.
+  Future<void> _onBack() async {
+    if (await _confirmLeave() && mounted) Navigator.pop(context);
+  }
+
+  // ---- photo --------------------------------------------------------------
 
   Future<void> _pick(ImageSource src) async {
     try {
       final f = await _picker.pickImage(
-          source: src, maxWidth: 256, maxHeight: 256, imageQuality: 80);
+          source: src, maxWidth: 1600, maxHeight: 1600, imageQuality: 90);
       if (f == null) return;
-      store.setPhoto(base64Encode(await f.readAsBytes()));
-      setState(() {});
+      final bytes = await f.readAsBytes();
+      if (!mounted) return;
+      final cropped = await cropAvatar(context, bytes);
+      if (cropped == null || !mounted) return;
+      setState(() => _photo = base64Encode(cropped));
     } catch (_) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('تعذّر اختيار الصورة')));
+      _snack('تعذّر اختيار الصورة');
     }
   }
 
@@ -434,14 +614,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 _pick(ImageSource.camera);
               },
             ),
-            if (store.photoB64.isNotEmpty)
+            if (_photo.isNotEmpty)
               ListTile(
                 leading: const Icon(Icons.delete),
                 title: const Text('حذف الصورة'),
                 onTap: () {
                   Navigator.pop(ctx);
-                  store.setPhoto('');
-                  setState(() {});
+                  setState(() => _photo = '');
                 },
               ),
           ]),
@@ -456,13 +635,50 @@ class _ProfileScreenState extends State<ProfileScreen> {
         : 'رقم غير صحيح (11 رقم يبدأ بـ 01)';
   }
 
+  void _changePassword() => showDialog(
+        context: context,
+        builder: (_) => _PasswordDialog(auth),
+      ).then((ok) {
+        if (ok == true && mounted) _snack('اتغيّر الباسورد ✓');
+      });
+
+  // ---- UI -----------------------------------------------------------------
+
   @override
-  Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: const Text('بروفايل السواق')),
+  Widget build(BuildContext context) {
+    final dirty = _dirty;
+    return PopScope(
+      canPop: !dirty,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _onBack();
+      },
+      child: Scaffold(
+        appBar: AppBar(
+          title: const Text('بروفايل السواق'),
+          // In RTL the actions sit on the left.
+          actions: [
+            Padding(
+              padding: const EdgeInsetsDirectional.only(end: 8),
+              child: _saving
+                  ? const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2))
+                  : TextButton.icon(
+                      icon: const Icon(Icons.check),
+                      label: const Text('حفظ'),
+                      onPressed: dirty ? _onSavePressed : null,
+                    ),
+            ),
+          ],
+        ),
         body: ListView(padding: const EdgeInsets.all(16), children: [
           Center(
             child: Stack(children: [
-              AvatarView(photoB64: store.photoB64, radius: 52),
+              GestureDetector(
+                onTap: _photoMenu,
+                child: AvatarView(photoB64: _photo, radius: 52),
+              ),
               Positioned(
                 bottom: 0,
                 left: 0,
@@ -486,7 +702,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
             decoration: const InputDecoration(
                 labelText: 'اسم السواق (الأول أو ثنائي)',
                 border: OutlineInputBorder()),
-            onChanged: (_) => _save(),
+            onChanged: (_) => setState(() {}),
           ),
           const SizedBox(height: 12),
           TextField(
@@ -496,7 +712,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 labelText: 'رقم التليفون (الأساسي)',
                 errorText: _phoneError(phone.text),
                 border: const OutlineInputBorder()),
-            onChanged: (_) => _save(),
+            onChanged: (_) => setState(() {}),
           ),
           const SizedBox(height: 12),
           TextField(
@@ -506,7 +722,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 labelText: 'رقم احتياطي (اختياري)',
                 errorText: _phoneError(phone2.text),
                 border: const OutlineInputBorder()),
-            onChanged: (_) => _save(),
+            onChanged: (_) => setState(() {}),
           ),
           const SizedBox(height: 24),
           Center(
@@ -518,7 +734,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
             maxLength: 3,
             decoration: const InputDecoration(
                 labelText: 'حروف اللوحة (عربي)', border: OutlineInputBorder()),
-            onChanged: (_) => _save(),
+            onChanged: (_) => setState(() {}),
           ),
           const SizedBox(height: 4),
           TextField(
@@ -527,24 +743,51 @@ class _ProfileScreenState extends State<ProfileScreen> {
             keyboardType: TextInputType.number,
             decoration: const InputDecoration(
                 labelText: 'أرقام اللوحة', border: OutlineInputBorder()),
-            onChanged: (_) => _save(),
+            onChanged: (_) => setState(() {}),
           ),
-          const SizedBox(height: 24),
+          const SizedBox(height: 16),
           const Divider(),
+          const SizedBox(height: 8),
           ..._accountTiles(),
         ]),
+      ),
+    );
+  }
+
+  Widget? _usernameSuffix() {
+    if (_checking) {
+      return const Padding(
+        padding: EdgeInsets.all(14),
+        child: SizedBox(
+            width: 18,
+            height: 18,
+            child: CircularProgressIndicator(strokeWidth: 2)),
       );
+    }
+    if (_userOk == true) return const Icon(Icons.check_circle, color: Colors.green);
+    if (_userOk == false) return const Icon(Icons.error_outline);
+    return null;
+  }
 
   List<Widget> _accountTiles() {
-    final a = widget.auth;
+    final a = auth;
     if (a.status == AuthStatus.guest) {
       return [
         const Text('أنت داخل كضيف. بياناتك على الموبايل ده بس.'),
         const SizedBox(height: 8),
         FilledButton.icon(
-          icon: const Icon(Icons.login),
-          label: const Text('تسجيل الدخول / إنشاء حساب'),
-          onPressed: () {
+          icon: const Icon(Icons.person_add),
+          label: const Text('إنشاء حساب وحفظ بياناتي'),
+          onPressed: () async {
+            if (!await _confirmLeave() || !mounted) return;
+            Navigator.popUntil(context, (r) => r.isFirst);
+            a.leaveGuest(toSignUp: true);
+          },
+        ),
+        TextButton(
+          child: const Text('عندي حساب – تسجيل الدخول'),
+          onPressed: () async {
+            if (!await _confirmLeave() || !mounted) return;
             Navigator.popUntil(context, (r) => r.isFirst);
             a.leaveGuest();
           },
@@ -552,20 +795,150 @@ class _ProfileScreenState extends State<ProfileScreen> {
       ];
     }
     return [
+      TextField(
+        controller: username,
+        textDirection: TextDirection.ltr,
+        autocorrect: false,
+        enableSuggestions: false,
+        inputFormatters: [
+          FilteringTextInputFormatter.allow(RegExp(r'[a-zA-Z0-9._-]')),
+          TextInputFormatter.withFunction(
+              (_, n) => n.copyWith(text: n.text.toLowerCase())),
+        ],
+        decoration: InputDecoration(
+          labelText: 'اسم المستخدم',
+          prefixText: '@',
+          border: const OutlineInputBorder(),
+          suffixIcon: _usernameSuffix(),
+          helperText: _userOk == true ? _userMsg : null,
+          helperStyle: const TextStyle(color: Colors.green),
+          errorText: _userOk == false ? _userMsg : null,
+        ),
+        onChanged: _onUsernameChanged,
+      ),
+      const SizedBox(height: 4),
       ListTile(
         contentPadding: EdgeInsets.zero,
-        leading: const Icon(Icons.alternate_email),
-        title: Text(a.username, textDirection: TextDirection.ltr),
-        subtitle: Text(a.email, textDirection: TextDirection.ltr),
+        leading: const Icon(Icons.email_outlined),
+        title: Text(a.email, textDirection: TextDirection.ltr),
       ),
+      ListTile(
+        contentPadding: EdgeInsets.zero,
+        leading: const Icon(Icons.lock_outline),
+        title: const Text('تغيير الباسورد'),
+        trailing: const Icon(Icons.chevron_left),
+        onTap: _changePassword,
+      ),
+      const SizedBox(height: 8),
       OutlinedButton.icon(
         icon: const Icon(Icons.logout),
         label: const Text('تسجيل الخروج'),
-        onPressed: () {
+        onPressed: () async {
+          if (!await _confirmLeave() || !mounted) return;
           Navigator.popUntil(context, (r) => r.isFirst);
           a.signOut();
         },
       ),
     ];
   }
+}
+
+// Asks for the current password, then the new one twice.
+class _PasswordDialog extends StatefulWidget {
+  final AuthController auth;
+  const _PasswordDialog(this.auth);
+  @override
+  State<_PasswordDialog> createState() => _PasswordDialogState();
+}
+
+class _PasswordDialogState extends State<_PasswordDialog> {
+  final _form = GlobalKey<FormState>();
+  final old = TextEditingController();
+  final pass = TextEditingController();
+  final pass2 = TextEditingController();
+  bool hide = true;
+  bool busy = false;
+  String? error;
+
+  @override
+  void dispose() {
+    for (final c in [old, pass, pass2]) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (!_form.currentState!.validate()) return;
+    setState(() {
+      busy = true;
+      error = null;
+    });
+    final err = await widget.auth.changePassword(old.text, pass.text);
+    if (!mounted) return;
+    if (err == null) {
+      Navigator.pop(context, true);
+      return;
+    }
+    setState(() {
+      busy = false;
+      error = err;
+    });
+  }
+
+  Widget _field(TextEditingController c, String label,
+          String? Function(String?) validator) =>
+      Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: TextFormField(
+          controller: c,
+          obscureText: hide,
+          textDirection: TextDirection.ltr,
+          validator: validator,
+          decoration: InputDecoration(
+              labelText: label, border: const OutlineInputBorder()),
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+        title: const Text('تغيير الباسورد'),
+        content: Form(
+          key: _form,
+          child: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              _field(old, 'الباسورد الحالي',
+                  (v) => (v ?? '').isEmpty ? 'مطلوب' : null),
+              _field(pass, 'الباسورد الجديد',
+                  (v) => (v ?? '').length < 8 ? '8 حروف على الأقل' : null),
+              _field(pass2, 'تأكيد الباسورد الجديد',
+                  (v) => v != pass.text ? 'مش متطابق' : null),
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: TextButton.icon(
+                  icon: Icon(hide ? Icons.visibility : Icons.visibility_off),
+                  label: Text(hide ? 'إظهار' : 'إخفاء'),
+                  onPressed: () => setState(() => hide = !hide),
+                ),
+              ),
+              if (error != null)
+                Text(error!,
+                    style: TextStyle(color: Theme.of(context).colorScheme.error)),
+            ]),
+          ),
+        ),
+        actions: [
+          TextButton(
+              onPressed: busy ? null : () => Navigator.pop(context, false),
+              child: const Text('إلغاء')),
+          FilledButton(
+              onPressed: busy ? null : _submit,
+              child: busy
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2))
+                  : const Text('تغيير')),
+        ],
+      );
 }

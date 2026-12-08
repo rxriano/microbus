@@ -12,6 +12,7 @@ enum AuthStatus { loading, signedOut, guest, driver, customer }
 
 const _genericMsg = 'حصلت مشكلة، جرّب تاني';
 const _wrongMsg = 'الإيميل (أو اسم المستخدم) أو الباسورد غلط';
+const _takenMsg = 'اسم المستخدم ده مستخدم بالفعل';
 
 // One account, kept on this phone for now. The password is never stored:
 // only a salted, repeatedly-hashed copy of it.
@@ -23,8 +24,8 @@ class Account {
   String first;
   String last;
   String phone;
-  final String salt;
-  final String hash;
+  String salt;
+  String hash;
   final int createdAt;
 
   Account({
@@ -115,6 +116,67 @@ class AuthController extends ChangeNotifier {
     if (a == null) return store.driverName;
     final full = '${a.first} ${a.last}'.trim();
     return full.isEmpty ? a.username : full;
+  }
+
+  // Splits "Ahmed Mohamed Ali" into ("Ahmed", "Mohamed Ali").
+  static (String, String) splitName(String full) {
+    final parts = full.trim().split(RegExp(r'\s+'));
+    if (parts.first.isEmpty) return ('', '');
+    return (parts.first, parts.skip(1).join(' '));
+  }
+
+  // null when [u] is a well-formed username.
+  static String? usernameError(String u) {
+    if (u.length < 3) return '3 حروف على الأقل';
+    if (u.length > 30) return '30 حرف بالكتير';
+    if (!RegExp(r'^[a-z0-9._-]+$').hasMatch(u)) {
+      return 'حروف إنجليزي صغيرة وأرقام و . _ - بس';
+    }
+    return null;
+  }
+
+  // Async on purpose: today it looks at the accounts on this phone; with
+  // Firebase it will ask the server, and the screens won't need to change.
+  Future<bool> isUsernameAvailable(String name) async {
+    final u = name.trim().toLowerCase();
+    return !_accounts.any((a) => a.username == u && a.id != current?.id);
+  }
+
+  Future<String?> changeUsername(String name) async {
+    final a = current;
+    if (a == null) return _genericMsg;
+    final u = name.trim().toLowerCase();
+    if (u == a.username) return null;
+    final bad = usernameError(u);
+    if (bad != null) return bad;
+    if (!await isUsernameAvailable(u)) return _takenMsg;
+    a.username = u;
+    await _saveAccounts();
+    notifyListeners();
+    return null;
+  }
+
+  Future<String?> changePassword(String oldPass, String newPass) async {
+    final a = current;
+    if (a == null) return _genericMsg;
+    if (!_same(a.hash, _hash(oldPass, a.salt))) return 'الباسورد الحالي غلط';
+    if (newPass.length < 8) return '8 حروف على الأقل';
+    a.salt = _newSalt();
+    a.hash = _hash(newPass, a.salt);
+    await _saveAccounts();
+    return null;
+  }
+
+  // Keeps the account's name and phone in step with the profile screen.
+  Future<void> updateProfile({required String fullName, required String phone}) async {
+    final a = current;
+    if (a == null) return;
+    final (f, l) = splitName(fullName);
+    a.first = f;
+    a.last = l;
+    a.phone = phone;
+    await _saveAccounts();
+    notifyListeners();
   }
 
   // The username every new account starts with: the part of the email before
@@ -262,7 +324,12 @@ class AuthController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> leaveGuest() async {
+  // Set when a guest taps "create account": the auth screen then opens on
+  // sign-up with the guest's name and phone already filled in.
+  bool openSignUp = false;
+
+  Future<void> leaveGuest({bool toSignUp = false}) async {
+    openSignUp = toSignUp;
     await prefs.setBool('guest', false);
     status = AuthStatus.signedOut;
     notifyListeners();
