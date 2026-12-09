@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'about.dart';
 import 'auth.dart';
 import 'profile.dart';
 
@@ -326,6 +327,14 @@ class _AuthScreenState extends State<AuthScreen> {
                         child: Text('المتابعة كضيف'),
                       ),
                     ),
+                  ),
+                  const SizedBox(height: 8),
+                  TextButton(
+                    onPressed: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                            builder: (_) => const PrivacyScreen())),
+                    child: const Text('سياسة الخصوصية'),
                   ),
                 ]),
               ),

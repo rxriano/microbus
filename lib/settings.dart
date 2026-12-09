@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
+import 'about.dart';
 import 'auth.dart';
 import 'avatar_cropper.dart';
 import 'models.dart';
@@ -122,6 +123,14 @@ class SettingsScreen extends StatelessWidget {
               leading: const Icon(Icons.add),
               title: const Text('إضافة خط'),
               onTap: () => _add(context),
+            ),
+            const Divider(),
+            ListTile(
+              leading: const Icon(Icons.info_outline),
+              title: const Text('عن التطبيق'),
+              trailing: const Icon(Icons.chevron_left),
+              onTap: () => Navigator.push(context,
+                  MaterialPageRoute(builder: (_) => const AboutScreen())),
             ),
           ]),
         ),
