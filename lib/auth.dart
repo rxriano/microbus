@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'cloud_sync.dart';
 import 'ledger.dart';
 import 'models.dart';
+import 'validators.dart';
 
 enum Role { driver, customer }
 
@@ -135,6 +136,15 @@ class AuthController extends ChangeNotifier {
   // Whose data the app shows: the account id (uid), or 'guest'.
   String get ownerId => current?.id ?? 'guest';
   String get username => current?.username ?? '';
+
+  // Set when someone signs in with a password that breaks today's rules: the
+  // trip screen then suggests changing it, once.
+  bool weakPasswordNudge = false;
+  bool consumeWeakNudge() {
+    final v = weakPasswordNudge;
+    weakPasswordNudge = false;
+    return v;
+  }
   String get email => current?.email ?? '';
 
   String get displayName {
@@ -331,6 +341,7 @@ class AuthController extends ChangeNotifier {
         if (acc == null) return _wrongMsg;
       }
       if (moveGuest) ledger.moveOwner('guest', acc.id);
+      weakPasswordNudge = passwordProblem(password) != null;
       _enter(acc);
       return null;
     } catch (e) {
@@ -395,6 +406,10 @@ class AuthController extends ChangeNotifier {
     required String password,
     String phone = '',
   }) async {
+    final mailError = emailError(email);
+    if (mailError != null) return mailError;
+    final weak = passwordProblem(password, username: defaultUsername(email));
+    if (weak != null) return weak;
     try {
       final mail = email.trim().toLowerCase();
       final acc = await _createCloudAccount(
@@ -561,7 +576,8 @@ class AuthController extends ChangeNotifier {
     final user = _fa.currentUser;
     final a = current;
     if (user == null || a == null) return _genericMsg;
-    if (newPass.length < 8) return '8 حروف على الأقل';
+    final weak = passwordProblem(newPass, username: username);
+    if (weak != null) return weak;
     try {
       await user.reauthenticateWithCredential(
           EmailAuthProvider.credential(email: a.email, password: oldPass));

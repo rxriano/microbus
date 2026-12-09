@@ -127,6 +127,24 @@ class PlateView extends StatelessWidget {
   }
 }
 
+// The photo is decoded once and reused until it changes. Decoding it again on
+// every rebuild made the picture flash each time a seat was tapped.
+String _lastB64 = '';
+ImageProvider? _lastImg;
+
+ImageProvider? _photoImage(String b64) {
+  if (b64.isEmpty) return null;
+  if (b64 != _lastB64) {
+    _lastB64 = b64;
+    try {
+      _lastImg = MemoryImage(base64Decode(b64));
+    } catch (_) {
+      _lastImg = null;
+    }
+  }
+  return _lastImg;
+}
+
 class AvatarView extends StatelessWidget {
   final String photoB64;
   final double radius;
@@ -134,14 +152,7 @@ class AvatarView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    ImageProvider? img;
-    if (photoB64.isNotEmpty) {
-      try {
-        img = MemoryImage(base64Decode(photoB64));
-      } catch (_) {
-        img = null;
-      }
-    }
+    final img = _photoImage(photoB64);
     return CircleAvatar(
       radius: radius,
       backgroundImage: img,

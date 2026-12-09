@@ -9,6 +9,7 @@ import 'auth.dart';
 import 'avatar_cropper.dart';
 import 'models.dart';
 import 'profile.dart';
+import 'validators.dart';
 
 class SettingsScreen extends StatelessWidget {
   final AppStore store;
@@ -952,6 +953,9 @@ class _DeleteDialogState extends State<_DeleteDialog> {
   bool hide = true;
   bool busy = false;
   String? error;
+  double slide = 0; // 1 = dragged all the way: armed
+
+  bool get armed => slide >= 1;
 
   @override
   void dispose() {
@@ -959,11 +963,42 @@ class _DeleteDialogState extends State<_DeleteDialog> {
     super.dispose();
   }
 
+  void _onSlide(double v) {
+    final wasArmed = armed;
+    setState(() => slide = v >= 0.97 ? 1.0 : v);
+    if (!wasArmed && armed) HapticFeedback.mediumImpact();
+  }
+
+  // Let go before the end and it goes back: the slider must be taken all the way.
+  void _onSlideEnd(double _) {
+    if (!armed) setState(() => slide = 0);
+  }
+
   Future<void> _go() async {
     if (pass.text.isEmpty) {
       setState(() => error = 'اكتب الباسورد');
       return;
     }
+    final sure = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('متأكد 100%؟'),
+        content: const Text(
+            'بعد الحذف مفيش أي طريقة ترجّع الحساب أو بياناتك.'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('لأ، إلغاء')),
+          FilledButton(
+              style: FilledButton.styleFrom(
+                  backgroundColor: Theme.of(ctx).colorScheme.error,
+                  foregroundColor: Theme.of(ctx).colorScheme.onError),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('أيوه، احذف')),
+        ],
+      ),
+    );
+    if (sure != true || !mounted) return;
     setState(() {
       busy = true;
       error = null;
@@ -977,50 +1012,72 @@ class _DeleteDialogState extends State<_DeleteDialog> {
     setState(() {
       busy = false;
       error = err;
+      slide = 0; // take it all the way again
     });
   }
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
-        title: const Text('حذف الحساب نهائيًا؟'),
-        content: SingleChildScrollView(
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            const Text(
-                'هيتمسح من السحابة ومن الموبايل ده: حسابك واسم المستخدم والصورة والإعدادات وكل رحلاتك ومصروفاتك. مفيش رجوع.'),
-            const SizedBox(height: 12),
-            TextField(
-              controller: pass,
-              obscureText: hide,
-              textDirection: TextDirection.ltr,
-              decoration: InputDecoration(
-                labelText: 'الباسورد (للتأكيد)',
-                border: const OutlineInputBorder(),
-                errorText: error,
-                suffixIcon: IconButton(
-                  icon: Icon(hide ? Icons.visibility : Icons.visibility_off),
-                  onPressed: () => setState(() => hide = !hide),
-                ),
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final c = armed ? Colors.red : cs.primary;
+    return AlertDialog(
+      title: const Text('حذف الحساب نهائيًا؟'),
+      content: SingleChildScrollView(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          const Text(
+              'هيتمسح من السحابة ومن الموبايل ده: حسابك واسم المستخدم والصورة والإعدادات وكل رحلاتك ومصروفاتك. مفيش رجوع.'),
+          const SizedBox(height: 12),
+          TextField(
+            controller: pass,
+            obscureText: hide,
+            enabled: !busy,
+            textDirection: TextDirection.ltr,
+            decoration: InputDecoration(
+              labelText: 'الباسورد (للتأكيد)',
+              border: const OutlineInputBorder(),
+              errorText: error,
+              suffixIcon: IconButton(
+                icon: Icon(hide ? Icons.visibility : Icons.visibility_off),
+                onPressed: () => setState(() => hide = !hide),
               ),
             ),
-          ]),
-        ),
-        actions: [
-          TextButton(
-              onPressed: busy ? null : () => Navigator.pop(context, false),
-              child: const Text('إلغاء')),
-          FilledButton(
-              style: FilledButton.styleFrom(
-                  backgroundColor: Theme.of(context).colorScheme.error,
-                  foregroundColor: Theme.of(context).colorScheme.onError),
-              onPressed: busy ? null : _go,
-              child: busy
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2))
-                  : const Text('احذف نهائيًا')),
-        ],
-      );
+          ),
+          const SizedBox(height: 16),
+          Text(armed ? 'تمام ✓ اضغط متابعة' : 'اسحب الشريط لآخره للتأكيد',
+              style: TextStyle(
+                  fontWeight: FontWeight.bold, color: armed ? c : null)),
+          SliderTheme(
+            data: SliderTheme.of(context).copyWith(
+              activeTrackColor: c,
+              thumbColor: c,
+              inactiveTrackColor: c.withAlpha(60),
+              overlayColor: c.withAlpha(30),
+            ),
+            child: Slider(
+              value: slide,
+              onChanged: busy ? null : _onSlide,
+              onChangeEnd: busy ? null : _onSlideEnd,
+            ),
+          ),
+        ]),
+      ),
+      actions: [
+        TextButton(
+            onPressed: busy ? null : () => Navigator.pop(context, false),
+            child: const Text('إلغاء')),
+        FilledButton(
+            style: FilledButton.styleFrom(
+                backgroundColor: cs.error, foregroundColor: cs.onError),
+            onPressed: (busy || !armed) ? null : _go,
+            child: busy
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2))
+                : const Text('متابعة')),
+      ],
+    );
+  }
 }
 
 // Asks for the current password, then the new one twice.
@@ -1067,13 +1124,15 @@ class _PasswordDialogState extends State<_PasswordDialog> {
   }
 
   Widget _field(TextEditingController c, String label,
-          String? Function(String?) validator) =>
+          String? Function(String?) validator,
+          {void Function(String)? onChanged}) =>
       Padding(
         padding: const EdgeInsets.only(bottom: 12),
         child: TextFormField(
           controller: c,
           obscureText: hide,
           textDirection: TextDirection.ltr,
+          onChanged: onChanged,
           validator: validator,
           decoration: InputDecoration(
               labelText: label, border: const OutlineInputBorder()),
@@ -1089,8 +1148,14 @@ class _PasswordDialogState extends State<_PasswordDialog> {
             child: Column(mainAxisSize: MainAxisSize.min, children: [
               _field(old, 'الباسورد الحالي',
                   (v) => (v ?? '').isEmpty ? 'مطلوب' : null),
-              _field(pass, 'الباسورد الجديد',
-                  (v) => (v ?? '').length < 8 ? '8 حروف على الأقل' : null),
+              _field(
+                  pass,
+                  'الباسورد الجديد',
+                  (v) => passwordProblem(v ?? '',
+                      username: widget.auth.username),
+                  onChanged: (_) => setState(() {})),
+              PasswordChecklist(pass.text),
+              const SizedBox(height: 12),
               _field(pass2, 'تأكيد الباسورد الجديد',
                   (v) => v != pass.text ? 'مش متطابق' : null),
               Align(

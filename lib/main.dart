@@ -94,6 +94,41 @@ class TripScreen extends StatefulWidget {
 
 class _TripScreenState extends State<TripScreen> {
   TripState get s => widget.trip;
+
+  @override
+  void initState() {
+    super.initState();
+    // Signed in with a password that breaks today's rules: suggest changing it.
+    if (widget.auth.consumeWeakNudge()) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _weakPasswordNudge());
+    }
+  }
+
+  Future<void> _weakPasswordNudge() async {
+    if (!mounted) return;
+    final go = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('باسوردك ضعيف'),
+        content: const Text(
+            'الباسورد الحالي سهل التخمين. غيّره لواحد أقوى: 8 حروف على الأقل وفيه حرف إنجليزي ورقم.'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('بعدين')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('غيّر الباسورد')),
+        ],
+      ),
+    );
+    if (go == true && mounted) {
+      Navigator.push(
+          context,
+          MaterialPageRoute(
+              builder: (_) => ProfileScreen(widget.store, widget.auth)));
+    }
+  }
   bool get dark => Theme.of(context).brightness == Brightness.dark;
 
   Color _color(int seat) {

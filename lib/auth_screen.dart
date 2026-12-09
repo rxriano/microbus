@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'about.dart';
 import 'auth.dart';
 import 'profile.dart';
+import 'validators.dart';
 
 class AuthScreen extends StatefulWidget {
   final AuthController auth;
@@ -221,14 +222,22 @@ class _AuthScreenState extends State<AuthScreen> {
                     validator: (v) {
                       final t = (v ?? '').trim();
                       if (!signUp) return t.isEmpty ? 'مطلوب' : null;
-                      return RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(t)
-                          ? null
-                          : 'اكتب إيميل صحيح';
+                      return emailError(t);
                     },
                     decoration: InputDecoration(
                         labelText: signUp ? 'الإيميل' : 'الإيميل أو اسم المستخدم',
                         border: const OutlineInputBorder()),
                   ),
+                  if (signUp && emailSuggestion(email.text) != null)
+                    Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: TextButton(
+                        onPressed: () => setState(
+                            () => email.text = emailSuggestion(email.text)!),
+                        child: Text('تقصد ${emailSuggestion(email.text)}؟',
+                            textDirection: TextDirection.ltr),
+                      ),
+                    ),
                   if (signUp && email.text.contains('@'))
                     Align(
                       alignment: AlignmentDirectional.centerStart,
@@ -262,9 +271,17 @@ class _AuthScreenState extends State<AuthScreen> {
                     controller: pass,
                     obscureText: hide,
                     textDirection: TextDirection.ltr,
-                    validator: (v) => signUp && (v ?? '').length < 8
-                        ? '8 حروف على الأقل'
-                        : ((v ?? '').isEmpty ? 'مطلوب' : null),
+                    onChanged: (_) {
+                      if (signUp) setState(() {});
+                    },
+                    validator: (v) {
+                      final t = v ?? '';
+                      if (t.isEmpty) return 'مطلوب';
+                      if (!signUp) return null; // old passwords still work
+                      return passwordProblem(t,
+                          username:
+                              AuthController.defaultUsername(email.text));
+                    },
                     decoration: InputDecoration(
                       labelText: 'الباسورد',
                       border: const OutlineInputBorder(),
@@ -274,6 +291,7 @@ class _AuthScreenState extends State<AuthScreen> {
                       ),
                     ),
                   ),
+                  if (signUp) PasswordChecklist(pass.text),
                   if (signUp) ...[
                     const SizedBox(height: 12),
                     TextFormField(
