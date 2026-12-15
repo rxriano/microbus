@@ -2,7 +2,7 @@ name: microbus
 description: "microbus: fare calculator for microbus drivers."
 publish_to: 'none'
 
-version: 1.4.0+9
+version: 1.5.0+9
 
 environment:
   sdk: ^3.7.2
@@ -28,6 +28,7 @@ dev_dependencies:
     sdk: flutter
   flutter_lints: ^5.0.0
   flutter_launcher_icons: ^0.14.4
+  flutter_native_splash: ^2.4.6
 
 flutter:
   uses-material-design: true
@@ -36,9 +37,22 @@ flutter:
     - assets/plate/
 
 flutter_launcher_icons:
-  android: true
-  ios: false
+  android: "launcher_icon"
+  ios: true
   image_path: "assets/icon/icon.png"
   min_sdk_android: 24
-  adaptive_icon_background: "assets/icon/icon_background.png"
+  adaptive_icon_background: "#F8E8CE"
   adaptive_icon_foreground: "assets/icon/icon_foreground.png"
+
+flutter_native_splash:
+  color: "#F8E8CE"
+  color_dark: "#12100E"
+  image: assets/icon/icon_foreground.png
+  image_dark: assets/icon/icon_foreground.png
+  #branding:
+  #branding_dark:
+  android_12:
+    color: "#F8E8CE"
+    color_dark: "#12100E"
+    image: assets/icon/icon_foreground.png
+    image_dark: assets/icon/icon_foreground.png
