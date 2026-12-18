@@ -2,7 +2,7 @@ name: microbus
 description: "microbus: fare calculator for microbus drivers."
 publish_to: 'none'
 
-version: 1.5.0+9
+version: 1.5.0+10
 
 environment:
   sdk: ^3.7.2
